@@ -7,9 +7,9 @@ from struct import Struct
 # Move them to proper platform support modules
 
 class KS03NewSwitchCommand(PlatformCommand):
-    def __init__(self, on: bool):
+    def __init__(self, on: bool, zone: int = 0):
         on_off = b"\xF0" if on else b"\x0F"
-        self._bytes = b"\x5B" + on_off + b"\x00\xB5"
+        self._bytes = b"\x5B" + on_off + bytes([zone]) + b"\xB5"
 
 class KS03NewRGBWBrightnessSpeedCommand(PlatformCommand):
     _color_struct = Struct("BBBBBB")

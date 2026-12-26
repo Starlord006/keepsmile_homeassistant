@@ -152,25 +152,24 @@ def retry_bluetooth_connection_error(func: WrapFuncType) -> WrapFuncType:
 
 
 class BJLEDInstance:
-    def __init__(self, address, reset: bool, delay: int, hass) -> None:
+    def __init__(self, address, reset: bool, delay: int, hass, model_hint: str | None = None) -> None:
         self.loop = asyncio.get_running_loop()
         self._mac = address
         self._reset = reset
         self._delay = delay
         self._hass = hass
         self._device: BLEDevice | None = None
-        self._device = bluetooth.async_ble_device_from_address(self._hass, address)
+        self._device = bluetooth.async_ble_device_from_address(self._hass, address, connectable=True)
         if not self._device:
-            raise ConfigEntryNotReady(
-                f"You need to add bluetooth integration (https://www.home-assistant.io/integrations/bluetooth) or couldn't find a nearby device with address: {address}"
-            )
+            LOGGER.debug("Device %s not seen yet at setup, will resolve on first command", address)
         self._connect_lock: asyncio.Lock = asyncio.Lock()
         self._client: BleakClientWithServiceCache | None = None
         self._disconnect_timer: asyncio.TimerHandle | None = None
         self._cached_services: BleakGATTServiceCollection | None = None
         self._expected_disconnect = False
-        self._is_on = None
-        self._rgb_color = None
+        self._is_on = True
+        self._bottom_on = True
+        self._rgb_color = (255, 255, 255)
         self._brightness = 254
         self._effect = None
         self._effect_speed = 0x1
@@ -179,12 +178,12 @@ class BJLEDInstance:
         self._turn_off_cmd = None
         self._compiler: StateCompiler | None = None
         self._state: LightState = self._initial_state()
-        self._model = self._detect_model(self._device)
+        self._model = self._detect_model(self._device, model_hint)
         self._transmitter: Transmitter | None = None
         
         LOGGER.debug(
             "Model information for device %s : ModelNo %s. MAC: %s",
-            self._device.name,
+            self._device.name if self._device else None,
             self._model,
             self._mac,
         )
@@ -199,7 +198,23 @@ class BJLEDInstance:
 
         return state
 
-    def _detect_model(self, device: BLEDevice):
+    def _detect_model(self, device: BLEDevice | None, model_hint: str | None = None):
+        if device is None:
+            # Device not seen by a scanner yet (startup race). Fall back
+            # to the model recorded in the config entry title/name so
+            # setup succeeds; the BLE device is resolved on first command.
+            from .cheshire.hal.devices import device_from_prefix, DeviceNamePrefix
+            profile = None
+            for prefix in DeviceNamePrefix:
+                if model_hint and prefix.value in model_hint:
+                    profile = device_from_prefix(prefix)
+                    break
+            if profile is None:
+                raise ConfigEntryNotReady(
+                    "Device not seen yet and model unknown, will retry"
+                )
+            self._compiler = profile.compiler()
+            return profile
         profile = device_profile_from_ble_device(device)
         if profile is None:
             LOGGER.debug(
@@ -231,7 +246,7 @@ class BJLEDInstance:
 
     @property
     def mac(self):
-        return self._device.address
+        return self._mac
 
     @property
     def reset(self):
@@ -239,11 +254,11 @@ class BJLEDInstance:
 
     @property
     def name(self):
-        return self._device.name
+        return self._device.name if self._device else self._mac
 
     @property
     def rssi(self):
-        return self._device.rssi
+        return self._device.rssi if self._device else None
 
     @property
     def is_on(self):
@@ -272,17 +287,43 @@ class BJLEDInstance:
     @retry_bluetooth_connection_error
     async def set_rgb_color(self, rgb: tuple[int, int, int], brightness: int | None = None):
         self._rgb_color = rgb
-        self._effect = None # Explicitly clear effect tracking
+        self._effect = None
+        self._color_mode = ColorMode.RGB
         if brightness is None:
-            if self._brightness is None:
-                self._brightness = 254
-            else:
-                brightness = self._brightness
-        # RGB packet
+            brightness = self._brightness if self._brightness is not None else 254
+        self._state.state.pop('WhiteCommand', None)
         self._state.update(RGBCommand(*rgb))
         self._state.update(BrightnessCommand(brightness))
-        self._state.update(EffectCommand(Effect.NONE)) # Explicitly set Effect to NONE to ensure compiler uses RGB mode
+        self._state.update(EffectCommand(Effect.NONE))
         await self._write_state()
+
+    @retry_bluetooth_connection_error
+    async def set_white(self, white: int, brightness: int | None = None):
+        self._effect = None
+        self._color_mode = ColorMode.COLOR_TEMP
+        if brightness is None:
+            brightness = self._brightness if self._brightness is not None else 254
+        self._state.state.pop('RGBCommand', None)
+        self._state.update(WhiteCommand(white))
+        self._state.update(BrightnessCommand(brightness))
+        self._state.update(EffectCommand(Effect.NONE))
+        await self._write_state()
+
+    @property
+    def is_dual_zone(self):
+        return type(self._compiler).__name__ == "KS05Compiler"
+
+    @property
+    def bottom_on(self):
+        return self._bottom_on
+
+    @retry_bluetooth_connection_error
+    async def set_bottom(self, on: bool):
+        from .cheshire.hal.compilers.ks03_new.platform_commands import KS03NewSwitchCommand
+        await self._ensure_connected()
+        if self._transmitter:
+            await self._transmitter.send_all([KS03NewSwitchCommand(on, zone=2)])
+        self._bottom_on = on
 
 
     async def set_brightness_local(self, brightness: int):
@@ -343,6 +384,10 @@ class BJLEDInstance:
         if self._client and self._client.is_connected:
             self._reset_disconnect_timer()
             return
+        if not self._device:
+            self._device = bluetooth.async_ble_device_from_address(self._hass, self._mac, connectable=True)
+            if not self._device:
+                raise ConfigEntryNotReady(f"Device {self._mac} not seen by any Bluetooth scanner yet")
         async with self._connect_lock:
             # Check again while holding the lock
             if self._client and self._client.is_connected:

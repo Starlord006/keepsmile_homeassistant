@@ -11,6 +11,21 @@
 > [!NOTE]
 > **Disclaimer**: This fork was created with heavy assistance from AI agents. While it has been verified to fix the specific issues mentioned (500 errors, brightness control), there may be edge cases or unverified behaviors in other parts of the code.
 
+## KS05 dual-zone lamp support (v0.1.0)
+
+Full support for the KeepSmile KS05 dual-zone floor lamp, protocol captured
+from the official Keepsmile app:
+
+* Top zone: on/off, RGB, white / colour temperature (2700K-6500K), brightness
+* Bottom zone: separate on/off light entity (brightness follows the top zone)
+* Correct brightness (0-100) and RGB (0-255) scales
+* Last state restored after a Home Assistant restart, including white/RGB mode
+* Setup no longer fails if no Bluetooth scanner has seen the lamp yet at startup
+* Works through an ESPHome Bluetooth Proxy, and the entities can be exposed
+  to Google Home / Alexa through a Matter bridge
+
+KS03 behaviour is unchanged: KS05 protocol handling lives in its own compiler.
+
 ---
 
 # BJ_LED / Keepsmile

@@ -46,22 +46,22 @@
   "domain": "keepsmile_custom",
   "name": "Keepsmile Custom",
   "codeowners": [
-    "@Volp02"
+    "@Starlord006"
   ],
   "config_flow": true,
   "dependencies": [
     "bluetooth_adapters"
   ],
   "homeassistant": "2024.1.0",
-  "documentation": "https://github.com/Volp02/keepsmile_homeassistant",
+  "documentation": "https://github.com/Starlord006/keepsmile_homeassistant",
   "integration_type": "device",
   "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/Volp02/keepsmile_homeassistant/issues",
+  "issue_tracker": "https://github.com/Starlord006/keepsmile_homeassistant/issues",
   "requirements": [
     "bluetooth-data-tools",
     "bleak-retry-connector>=1.17.1",
     "bleak>=0.17.0",
     "typing-extensions>=4.14.0"
   ],
-  "version": "0.0.4"
+  "version": "0.1.0"
 }
